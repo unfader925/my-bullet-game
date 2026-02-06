@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Ocean Evolution: Deep Sea Ruler</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #00050a; font-family: 'Apple SD Gothic Neo', sans-serif; color: white; user-select: none; }
+        
+        /* 광고 및 레이아웃 */
+        #top-ad { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 728px; height: 90px; background: rgba(255,255,255,0.05); text-align: center; line-height: 90px; z-index: 200; border-bottom: 1px solid #333; }
+        
+        /* UI HUD */
+        #ui { position: absolute; top: 100px; left: 20px; z-index: 50; pointer-events: none; }
+        .bar-container { margin-bottom: 10px; text-shadow: 1px 1px 2px black; }
+        .bar-bg { width: 300px; height: 20px; background: #222; border-radius: 4px; border: 1px solid #555; overflow: hidden; position: relative; }
+        #hp-bar { width: 100%; height: 100%; background: #ff4757; transition: 0.2s; }
+        #exp-bar { width: 0%; height: 100%; background: linear-gradient(90deg, #00f2fe, #4facfe); transition: 0.1s linear; }
+        #skill-bar { width: 100%; height: 100%; background: #f1c40f; transition: 0.1s linear; }
+        
+        /* 레이저 경고선 */
+        .laser-warning { position: absolute; background: rgba(255, 0, 0, 0.3); z-index: 10; pointer-events: none; animation: blink 0.5s infinite; }
+        @keyframes blink { 0% {opacity:0.2;} 50% {opacity:0.6;} 100% {opacity:0.2;} }
+        
+        /* 보스 체력바 */
+        #boss-ui { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); display: none; text-align: center; z-index: 60; }
+        #boss-hp-bar { width: 800px; height: 25px; background: #e74c3c; box-shadow: 0 0 15px #c0392b; }
+
+        /* 화면 오버레이 (상점/시작) */
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+        .card { background: #1e272e; border: 2px solid #3498db; padding: 30px; border-radius: 15px; text-align: center; min-width: 400px; }
+        .btn { margin-top: 20px; padding: 15px 40px; font-size: 20px; background: #3498db; border: none; color: white; cursor: pointer; border-radius: 5px; }
+        .btn:hover { background: #2980b9; }
+        .shop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+        .shop-item { background: #2c3e50; padding: 10px; cursor: pointer; border: 1px solid #555; }
+        .shop-item:hover { background: #f39c12; color: black; }
+
+        #stage-popup { position: absolute; top: 40%; width: 100%; text-align: center; font-size: 50px; font-weight: bold; color: #f1c40f; display: none; text-shadow: 0 0 20px black; z-index: 150; }
+    </style>
+</head>
+<body>
+
+    <div id="top-ad">Google AdSense Area</div>
+
+    <div id="ui">
+        <h2 id="stage-text">STAGE 1: JELLYFISH ERA</h2>
+        <div id="gold-ui" style="color: gold; font-size: 20px; margin-bottom: 10px;">GOLD: 0</div>
+        
+        <div class="bar-container">
+            <div>HP (체력)</div>
+            <div class="bar-bg"><div id="hp-bar"></div></div>
+        </div>
+        <div class="bar-container">
+            <div>EVOLUTION (성장도)</div>
+            <div class="bar-bg"><div id="exp-bar"></div></div>
+        </div>
+        <div class="bar-container">
+            <div>SKILL (Spacebar)</div>
+            <div class="bar-bg"><div id="skill-bar"></div></div>
+        </div>
+        <div id="skill-desc" style="font-size: 14px; color: #00d2ff;">스킬: 전기장 방출 (탄막 제거)</div>
+    </div>
+
+    <div id="boss-ui">
+        <h2 id="boss-name" style="color: #ff4757;">BOSS</h2>
+        <div class="bar-bg" style="width: 800px;"><div id="boss-hp-bar"></div></div>
+    </div>
+
+    <div id="stage-popup">BOSS WARNING</div>
+
+    <div id="start-menu" class="overlay">
+        <div class="card">
+            <h1>OCEAN EVOLUTION</h1>
+            <p>해파리 > 게 > 상어로 진화하며 생존하세요.</p>
+            <div class="shop-grid">
+                <div class="shop-item" onclick="buyPerm('atk')">공격력 강화 (100G)</div>
+                <div class="shop-item" onclick="buyPerm('hp')">최대 체력 (100G)</div>
+            </div>
+            <p id="perm-gold">GOLD: 0</p>
+            <button class="btn" onclick="startGame()">START GAME</button>
+        </div>
+    </div>
+
+    <div id="ingame-shop" class="overlay" style="display:none;">
+        <div class="card">
+            <h2 style="color:yellow">진화 성공!</h2>
+            <p>다음 생물로 진화하며 능력을 선택하세요.</p>
+            <div class="shop-grid">
+                <div class="shop-item" onclick="evolve('multi')">🔱 멀티샷 추가</div>
+                <div class="shop-item" onclick="evolve('damage')">🔥 데미지 증가</div>
+                <div class="shop-item" onclick="evolve('heal')">❤️ 풀 회복 + 체력 증가</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { Engine, Render, Runner, Bodies, Composite, Vector, Body, Events } = Matter;
+        const engine = Engine.create(); engine.gravity.y = 0;
+        const render = Render.create({
+            element: document.body, engine: engine,
+            options: { width: window.innerWidth, height: window.innerHeight, wireframes: false, background: '#00050a' }
+        });
+
+        // --- 게임 데이터 ---
+        let player, boss;
+        let gameRunning = false, isBoss = false, stage = 1;
+        let survivalTime = 0, expRate = 0.05; // 경험치 획득 속도 (0.5배 너프 적용됨)
+        let gold = 0, permStats = { atk: 0, hp: 0 };
+        let playerStats = { hp: 100, maxHp: 100, atk: 10, spd: 5, multi: 1 };
+        
+        // 스킬 관련
+        let skillCooldown = 0, maxCooldown = 300; // 5초 (60fps 기준)
+        let skillReady = true;
+
+        // 키 상태
+        let keys = {}, isFiring = false, mousePos = {x:0, y:0};
+
+        // --- 1. 초기화 및 시작 ---
+        function buyPerm(type) {
+            if(gold >= 100) {
+                gold -= 100;
+                permStats[type]++;
+                document.getElementById('perm-gold').innerText = `GOLD: ${gold}`;
+            } else alert("골드 부족");
+        }
+
+        function startGame() {
+            document.getElementById('start-menu').style.display = 'none';
+            playerStats.atk = 10 + permStats.atk * 5;
+            playerStats.maxHp = 100 + permStats.hp * 20;
+            playerStats.hp = playerStats.maxHp;
+            playerStats.multi = 1;
+            stage = 1;
+            survivalTime = 0;
+            isBoss = false;
+            gameRunning = true;
+            skillCooldown = 0;
+
+            initStage(1);
+            gameLoop();
+        }
+
+        function initStage(stg) {
+            Composite.clear(engine.world);
+            engine.world.gravity.y = 0;
+            
+            // 스테이지별 플레이어 외형 (진화)
+            let color = '#00d2ff'; // 해파리 (파랑)
+            let label = 'Jellyfish';
+            
+            if(stg === 2) { color = '#e74c3c'; label = 'Crab'; } // 게 (빨강)
+            if(stg >= 3) { color = '#f1c40f'; label = 'Shark'; } // 상어 (노랑)
+
+            player = Bodies.circle(window.innerWidth/2, window.innerHeight/2, 25, {
+                label: 'player', frictionAir: 0.1, 
+                render: { fillStyle: color, strokeStyle: '#fff', lineWidth: 3 }
+            });
+
+            // 스킬 UI 업데이트
+            const skillName = stg === 1 ? "전기장 (탄막제거)" : (stg === 2 ? "갑각 강화 (무적)" : "폭주 (공속2배)");
+            document.getElementById('skill-desc').innerText = `SKILL: ${skillName}`;
+            document.getElementById('stage-text').innerText = `STAGE ${stg}: ${label.toUpperCase()} ERA`;
+
+            const walls = [
+                Bodies.rectangle(window.innerWidth/2, -100, window.innerWidth, 200, { isStatic: true }),
+                Bodies.rectangle(window.innerWidth/2, window.innerHeight+100, window.innerWidth, 200, { isStatic: true }),
+                Bodies.rectangle(-100, window.innerHeight/2, 200, window.innerHeight, { isStatic: true }),
+                Bodies.rectangle(window.innerWidth+100, window.innerHeight/2, 200, window.innerHeight, { isStatic: true })
+            ];
+
+            Composite.add(engine.world, [player, ...walls]);
+            
+            if(!Runner.main) {
+                Runner.run(Runner.create(), engine);
+                Render.run(render);
+                Runner.main = true;
+            }
+        }
+
+        // --- 2. 게임 루프 & 잡몹 라운드(탄막+레이저) ---
+        function gameLoop() {
+            if(!gameRunning) return;
+
+            // 스킬 쿨타임 처리
+            if(skillCooldown > 0) {
+                skillCooldown--;
+                document.getElementById('skill-bar').style.width = (100 - (skillCooldown/maxCooldown*100)) + '%';
+            } else {
+                document.getElementById('skill-bar').style.width = '100%';
+            }
+
+            // 생존 모드 (잡몹 없음, 탄막+기믹)
+            if(!isBoss) {
+                survivalTime += expRate; // 너프된 경험치 속도
+                document.getElementById('exp-bar').style.width = Math.min(survivalTime, 100) + '%';
+                
+                if(survivalTime >= 100) triggerBoss();
+
+                // 탄막 스폰 (사거리 문제 해결: 수명 길게)
+                if(frameCount % 15 === 0) spawnSurvivalBullet();
+                
+                // 전체 공격 기믹 (레이저)
+                if(frameCount % 200 === 0) spawnLaser();
+            }
+
+            // 보스 모드
+            if(isBoss && boss) {
+                bossLogic();
+            }
+            
+            // 자동 사격
+            if(isFiring && frameCount % 8 === 0) firePlayerBullet();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- 3. 잡몹 라운드 패턴 ---
+        function spawnSurvivalBullet() {
+            // 화면 밖에서 안으로
+            const side = Math.floor(Math.random()*4); // 0:상, 1:우, 2:하, 3:좌
+            let x, y, vx, vy;
+            const speed = 4 + stage; 
+            
+            if(side===0) { x = Math.random()*window.innerWidth; y = -50; vx = (Math.random()-0.5)*2; vy = speed; }
+            else if(side===1) { x = window.innerWidth+50; y = Math.random()*window.innerHeight; vx = -speed; vy = (Math.random()-0.5)*2; }
+            else if(side===2) { x = Math.random()*window.innerWidth; y = window.innerHeight+50; vx = (Math.random()-0.5)*2; vy = -speed; }
+            else { x = -50; y = Math.random()*window.innerHeight; vx = speed; vy = (Math.random()-0.5)*2; }
+
+            const b = Bodies.circle(x, y, 8, {
+                label: 'enemyBullet', isSensor: true, render: { fillStyle: '#a29bfe' }
+            });
+            Body.setVelocity(b, {x:vx, y:vy});
+            Composite.add(engine.world, b);
+            
+            // 사거리 문제 해결: 5초 뒤 제거 (화면 끝까지 가도록)
+            setTimeout(() => Composite.remove(engine.world, b), 5000);
+        }
+
+        function spawnLaser() {
+            // 경고 -> 발사 로직
+            const isHorizontal = Math.random() > 0.5;
+            const pos = isHorizontal ? Math.random() * window.innerHeight : Math.random() * window.innerWidth;
+            const width = isHorizontal ? window.innerWidth : 60;
+            const height = isHorizontal ? 60 : window.innerHeight;
+            const x = isHorizontal ? window.innerWidth/2 : pos;
+            const y = isHorizontal ? pos : window.innerHeight/2;
+
+            // 시각적 경고 (HTML 요소 사용)
+            const warning = document.createElement('div');
+            warning.className = 'laser-warning';
+            warning.style.width = width + 'px';
+            warning.style.height = height + 'px';
+            warning.style.left = (x - width/2) + 'px';
+            warning.style.top = (y - height/2) + 'px';
+            document.body.appendChild(warning);
+
+            // 1.5초 후 실제 타격체 생성
+            setTimeout(() => {
+                warning.remove();
+                const laser = Bodies.rectangle(x, y, width, height, {
+                    label: 'enemyBullet', isSensor: true, isStatic: true,
+                    render: { fillStyle: 'rgba(255, 0, 0, 0.8)' }
+                });
+                Composite.add(engine.world, laser);
+                setTimeout(() => Composite.remove(engine.world, laser), 500); // 0.5초 지속
+            }, 1500);
+        }
+
+        // --- 4. 보스 시스템 (스테이지별 다른 보스) ---
+        function triggerBoss() {
+            isBoss = true;
+            Composite.allBodies(engine.world).forEach(b => {
+                if(b.label === 'enemyBullet') Composite.remove(engine.world, b);
+            });
+            
+            const popup = document.getElementById('stage-popup');
+            popup.innerText = stage === 1 ? "BOSS: KING JELLY" : "BOSS: TITAN CRAB";
+            popup.style.display = 'block';
+            setTimeout(() => { popup.style.display = 'none'; spawnBoss(); }, 2000);
+        }
+
+        function spawnBoss() {
+            document.getElementById('boss-ui').style.display = 'block';
+            
+            // 보스 종류 분기
+            let bossColor = stage === 1 ? '#8e44ad' : '#c0392b'; // 보라(해파리왕) vs 빨강(대게)
+            let bossShape = stage === 1 ? Bodies.circle : Bodies.rectangle;
+            let size = stage === 1 ? 90 : 160; // 2스테이지 보스가 더 큼
+
+            if(stage === 1) {
+                boss = Bodies.circle(window.innerWidth/2, 150, 90, {
+                    label: 'boss', density: 9999, frictionAir: 0.1, render: { fillStyle: bossColor, strokeStyle:'#fff', lineWidth:5 }
+                });
+            } else {
+                boss = Bodies.rectangle(window.innerWidth/2, 150, 200, 120, {
+                    label: 'boss', density: 9999, frictionAir: 0.1, render: { fillStyle: bossColor, strokeStyle:'#fff', lineWidth:5 }
+                });
+            }
+
+            boss.maxHp = 1500 * stage;
+            boss.hp = boss.maxHp;
+            Composite.add(engine.world, boss);
+        }
+
+        function bossLogic() {
+            // 이동 (느린 추격)
+            const angle = Vector.angle(boss.position, player.position);
+            Body.setVelocity(boss, { x: Math.cos(angle)*2, y: Math.sin(angle)*2 });
+
+            // 공격 패턴 (스테이지별 다름)
+            if(frameCount % 60 === 0) {
+                if(stage === 1) {
+                    // 해파리 보스: 원형 퍼지기
+                    for(let i=0; i<10; i++) {
+                        shootBossBullet(boss.position, (Math.PI*2/10)*i + frameCount/50, 6, '#8e44ad');
+                    }
+                } else {
+                    // 꽃게 보스: 집게발 사격 (양옆에서 직선 발사)
+                    shootBossBullet({x:boss.position.x-80, y:boss.position.y}, Math.PI/2, 10, '#c0392b');
+                    shootBossBullet({x:boss.position.x+80, y:boss.position.y}, Math.PI/2, 10, '#c0392b');
+                    // 유도탄 추가
+                    shootBossBullet(boss.position, angle, 8, '#ff9f43');
+                }
+            }
+        }
+
+        function shootBossBullet(pos, angle, speed, color) {
+            const b = Bodies.circle(pos.x, pos.y, 10, {
+                label: 'enemyBullet', isSensor: true, render: { fillStyle: color }
+            });
+            Body.setVelocity(b, { x: Math.cos(angle)*speed, y: Math.sin(angle)*speed });
+            Composite.add(engine.world, b);
+            setTimeout(() => Composite.remove(engine.world, b), 4000);
+        }
+
+        // --- 5. 플레이어 스킬 & 충돌 ---
+        window.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if(e.code === 'Space' && skillCooldown <= 0) useSkill();
+        });
+        window.addEventListener('keyup', (e) => keys[e.code] = false);
+
+        function useSkill() {
+            skillCooldown = maxCooldown;
+            
+            if(stage === 1) {
+                // 해파리 스킬: 화면 내 적 탄환 제거 (EMP)
+                Composite.allBodies(engine.world).forEach(b => {
+                    if(b.label === 'enemyBullet') {
+                        // 폭발 효과 흉내
+                        b.render.fillStyle = '#fff';
+                        setTimeout(() => Composite.remove(engine.world, b), 100);
+                    }
+                });
+                alert("SKILL: EMP Blast!");
+            } 
+            else if(stage === 2) {
+                // 게 스킬: 무적 3초
+                player.render.opacity = 0.5;
+                player.label = 'player_invincible';
+                setTimeout(() => {
+                    player.label = 'player';
+                    player.render.opacity = 1;
+                }, 3000);
+                alert("SKILL: Iron Shell!");
+            }
+        }
+
+        // 충돌 이벤트
+        Events.on(engine, 'collisionStart', (e) => {
+            e.pairs.forEach(pair => {
+                const labels = [pair.bodyA.label, pair.bodyB.label];
+                
+                // 피격 (무적 아닐 때만)
+                if(labels.includes('player') && (labels.includes('enemyBullet') || labels.includes('boss'))) {
+                    const hazard = pair.bodyA.label === 'player' ? pair.bodyB : pair.bodyA;
+                    if(hazard.label === 'enemyBullet' && !hazard.isStatic) Composite.remove(engine.world, hazard);
+                    
+                    playerStats.hp -= 10;
+                    document.getElementById('hp-bar').style.width = (playerStats.hp/playerStats.maxHp*100)+'%';
+                    if(playerStats.hp <= 0) { alert("사망! 다시 도전하세요."); location.reload(); }
+                }
+
+                // 공격
+                if(labels.includes('playerBullet') && labels.includes('boss')) {
+                    const bullet = pair.bodyA.label === 'playerBullet' ? pair.bodyA : pair.bodyB;
+                    Composite.remove(engine.world, bullet);
+                    boss.hp -= playerStats.atk;
+                    document.getElementById('boss-hp-bar').style.width = (boss.hp/boss.maxHp*100)+'%';
+                    
+                    if(boss.hp <= 0) {
+                        document.getElementById('ingame-shop').style.display = 'flex';
+                        document.getElementById('boss-ui').style.display = 'none';
+                        isBoss = false;
+                        gameRunning = false;
+                        gold += 500;
+                        Composite.remove(engine.world, boss);
+                    }
+                }
+            });
+        });
+
+        // 인게임 상점 선택 (진화)
+        function evolve(type) {
+            if(type === 'multi') playerStats.multi++;
+            if(type === 'damage') playerStats.atk += 10;
+            if(type === 'heal') { playerStats.maxHp += 50; playerStats.hp = playerStats.maxHp; }
+            
+            stage++;
+            document.getElementById('ingame-shop').style.display = 'none';
+            initStage(stage); // 다음 스테이지 초기화 (진화 적용)
+            gameRunning = true;
+            gameLoop();
+        }
+
+        // 기본 조작 루프
+        let frameCount = 0;
+        Events.on(engine, 'beforeUpdate', () => {
+            if(!gameRunning) return;
+            frameCount++;
+            if(keys['KeyW']) Body.applyForce(player, player.position, {x:0, y:-0.005});
+            if(keys['KeyS']) Body.applyForce(player, player.position, {x:0, y:0.005});
+            if(keys['KeyA']) Body.applyForce(player, player.position, {x:-0.005, y:0});
+            if(keys['KeyD']) Body.applyForce(player, player.position, {x:0.005, y:0});
+        });
+
+        function firePlayerBullet() {
+            const angle = Vector.angle(player.position, mousePos);
+            for(let i=0; i<playerStats.multi; i++) {
+                const spread = (i - (playerStats.multi-1)/2) * 0.2;
+                const b = Bodies.circle(player.position.x, player.position.y, 6, {
+                    label: 'playerBullet', isSensor: true, render: { fillStyle: '#00f2fe' }
+                });
+                Body.setVelocity(b, { x: Math.cos(angle+spread)*15, y: Math.sin(angle+spread)*15 });
+                Composite.add(engine.world, b);
+                setTimeout(() => Composite.remove(engine.world, b), 800);
+            }
+        }
+
+        window.addEventListener('mousedown', () => isFiring = true);
+        window.addEventListener('mouseup', () => isFiring = false);
+        window.addEventListener('mousemove', e => mousePos = {x: e.clientX, y: e.clientY});
+    </script>
+</body>
+</html>
